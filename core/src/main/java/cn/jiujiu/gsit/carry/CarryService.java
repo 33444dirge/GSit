@@ -320,7 +320,7 @@ final class CarryService {
     }
 
     /** Native pre-teleport event runs in the owner context, before the core builds its passenger tree. */
-    boolean beforeTeleport(Player p) {
+    boolean beforeTeleport(Entity p) {
         Session s = carriers.get(p.getUniqueId());
         if (s == null) s = carried.get(p.getUniqueId());
         if (s == null) return true;

@@ -64,8 +64,11 @@ public final class CarryModule implements Listener, CommandExecutor, TabComplete
             instance = module;
             plugin.getServer().getPluginManager().registerEvents(module, plugin);
             if (nativeHook) module.bridges.add(new NativeTeleportListener(module));
-            else if (!plugin.isFoliaServer()) module.bridges.add(new PaperTeleportListener(module));
-            else plugin.getLogger().severe("当前 Folia 核心缺少已核验的传送前事件，已安全禁用骑人和抱起；坐下等原动作不受影响。");
+            else {
+                module.bridges.add(new PaperTeleportListener(module));
+                if (plugin.isFoliaServer()) plugin.getLogger().warning(
+                        "骑人和抱起保持关闭：玩家传送事件不覆盖核心异步传送拆乘前阶段，生物也没有通用传送前事件。坐下等原动作不受影响。");
+            }
             module.bridges.forEach(listener -> plugin.getServer().getPluginManager().registerEvents(listener, plugin));
             PluginCommand command = Objects.requireNonNull(plugin.getCommand("jiujiuqi"));
             command.setExecutor(module); command.setTabCompleter(module);
@@ -210,17 +213,33 @@ public final class CarryModule implements Listener, CommandExecutor, TabComplete
     void endPositionSync(UUID id) { positionSync.remove(id); }
 
     public void beforeTeleport(Entity entity, Location destination) {
-        if (!active || !(entity instanceof Player p) || !scheduler.owns(p)) return;
+        detachForTeleport(entity,destination);
+    }
+
+    boolean detachForTeleport(Entity entity, Location destination) {
+        if (!active) return true;
+        if (!scheduler.owns(entity)) {
+            // Only consult UUID indexes off-owner; never inspect live passengers here.
+            return !service.tracked(entity) && (!(entity instanceof Player player)
+                    || (!service.held(player) && !plugin.getPlayerSitService().isPlayerInPlayerSitStack(player)));
+        }
+        if (!(entity instanceof Player p)) {
+            if (!service.tracked(entity)) return true;
+            boolean detached=service.beforeTeleport(entity);
+            if (!detached) getLogger().severe("传送前未能解绑被抱生物：" + entity.getUniqueId());
+            return detached;
+        }
         if (positionSync.contains(p.getUniqueId()) && service.syncingPassenger(p.getUniqueId())
                 && !p.isInsideVehicle() && p.getPassengers().isEmpty()
-                && destination.getWorld() == p.getWorld() && p.getLocation().distanceSquared(destination) < 0.000001) return;
-        if (!busy(p) && !plugin.getPlayerSitService().isPlayerInPlayerSitStack(p)) return;
+                && destination != null && destination.getWorld() == p.getWorld() && p.getLocation().distanceSquared(destination) < 0.000001) return true;
+        if (!busy(p) && !plugin.getPlayerSitService().isPlayerInPlayerSitStack(p)) return true;
         UUID id = p.getUniqueId(); teleportDetach.add(id);
         try {
             boolean detached = service.beforeTeleport(p);
             boolean split = plugin.getPlayerSitService().splitStackForTeleport(p);
             protectMounts(id);
             if (!detached || !split) getLogger().severe("传送拆乘未完成：" + id + "，请检查区域归属和第三方下乘监听器。");
+            return detached && split;
         } finally { teleportDetach.remove(id); }
     }
 
