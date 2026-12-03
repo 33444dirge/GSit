@@ -194,6 +194,7 @@ public final class MergeRegressionTest {
                 var slot=CarryModule.class.getDeclaredField(field.getKey());slot.setAccessible(true);slot.set(f.plugin,field.getValue());
             }
             doCallRealMethod().when(f.plugin).beforeTeleport(any(),any());
+            doCallRealMethod().when(f.plugin).detachForTeleport(any(),any());
             doCallRealMethod().when(f.plugin).beforeCommand(any());
             doCallRealMethod().when(f.plugin).beforeInventoryClick(any());
             check(f.service.mountPlayers(f.actor,f.target),"entry test carry created");
