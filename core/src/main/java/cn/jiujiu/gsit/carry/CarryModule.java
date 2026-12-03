@@ -39,11 +39,13 @@ public final class CarryModule implements Listener, CommandExecutor, TabComplete
     private final NamespacedKey migrated = Objects.requireNonNull(NamespacedKey.fromString("gsit:jiujiu-interaction-migrated"));
     private volatile boolean active = true;
     private final boolean nativeTeleportHook;
+    private final boolean nativePassengerTransport;
     private static final LegacyComponentSerializer COLORS = LegacyComponentSerializer.legacyAmpersand();
 
     CarryModule(GSitMain plugin, boolean nativeTeleportHook) throws Exception {
         this.plugin = plugin;
         this.nativeTeleportHook = nativeTeleportHook;
+        this.nativePassengerTransport = plugin.isFoliaServer() && verifiedPassengerTransport(plugin.getServer().getVersion());
         scheduler = new TaskScheduler(plugin);
         if (!new File(plugin.getDataFolder(), "jiujiu-carry.yml").exists()) plugin.saveResource("jiujiu-carry.yml", false);
         settings = readSettings();
@@ -64,7 +66,9 @@ public final class CarryModule implements Listener, CommandExecutor, TabComplete
             instance = module;
             plugin.getServer().getPluginManager().registerEvents(module, plugin);
             if (nativeHook) module.bridges.add(new NativeTeleportListener(module));
-            else {
+            else if (module.nativePassengerTransport) {
+                plugin.getLogger().info("Shiroha 26.2 build 93 原生乘客迁移模式：已恢复骑人和抱起；玩家命令前拆乘，直接异步传送由核心迁移整组。乘客单独传送须先下乘。");
+            } else {
                 module.bridges.add(new PaperTeleportListener(module));
                 if (plugin.isFoliaServer()) plugin.getLogger().warning(
                         "骑人和抱起保持关闭：玩家传送事件不覆盖核心异步传送拆乘前阶段，生物也没有通用传送前事件。坐下等原动作不受影响。");
@@ -115,7 +119,11 @@ public final class CarryModule implements Listener, CommandExecutor, TabComplete
     public static void endSafetyDetach(Set<UUID> ids) {
         CarryModule m = instance; if (m != null) m.teleportDetach.removeAll(ids);
     }
-    private boolean teleportSafe() { return nativeTeleportHook || !plugin.isFoliaServer(); }
+    static boolean verifiedPassengerTransport(String version) {
+        return version != null && version.contains("26.2-93-") && version.contains("d499e0e");
+    }
+    boolean nativePassengerTransport() { return nativePassengerTransport; }
+    private boolean teleportSafe() { return nativeTeleportHook || nativePassengerTransport || !plugin.isFoliaServer(); }
     private boolean busy(Player p) { return service.held(p) || service.tracked(p); }
     Settings settings() { return settings; }
     Logger getLogger() { return plugin.getLogger(); }
@@ -386,6 +394,10 @@ public final class CarryModule implements Listener, CommandExecutor, TabComplete
     public void join(PlayerJoinEvent event) { migratePreference(event.getPlayer()); }
     @EventHandler(priority = EventPriority.MONITOR)
     public void remove(com.destroystokyo.paper.event.entity.EntityRemoveFromWorldEvent event) {
+        // Native region/world migration temporarily removes the same Bukkit wrapper from the world.
+        // The entity scheduler follows that wrapper. Its validation/retirement path owns cleanup;
+        // tearing the session down here would race the core's detached passenger tree.
+        if (nativePassengerTransport) return;
         if (event.getEntity() instanceof Player p && service.syncingPassenger(p.getUniqueId())) return;
         service.removed(event.getEntity());
     }
