@@ -31,8 +31,6 @@ import net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
-import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffects;
@@ -49,7 +47,6 @@ import org.bukkit.Sound;
 import org.bukkit.SoundCategory;
 import org.bukkit.Statistic;
 import org.bukkit.block.Block;
-import org.bukkit.craftbukkit.CraftServer;
 import org.bukkit.craftbukkit.CraftWorld;
 import org.bukkit.craftbukkit.entity.CraftEntity;
 import org.bukkit.craftbukkit.entity.CraftPlayer;
@@ -87,7 +84,7 @@ public class Pose implements dev.geco.gsit.model.Pose {
     private final PoseType poseType;
     private Set<Player> nearbyPlayers = new HashSet<>();
     private final ServerPlayer serverPlayer;
-    protected final ServerPlayer playerNpc;
+    protected final net.minecraft.world.entity.player.Player playerNpc;
     private PlayerSitEntity vehicleEntity;
     private final PlayerSitEntity hideNameEntity;
     private final Location blockLocation;
@@ -144,7 +141,9 @@ public class Pose implements dev.geco.gsit.model.Pose {
 
         direction = getDirection();
         if(poseType == PoseType.LAY || poseType == PoseType.LEGS_UP) setBedPacket = new ClientboundBlockUpdatePacket(bedPos, Blocks.BED.white().defaultBlockState().setValue(BedBlock.FACING, direction.getOpposite()).setValue(BedBlock.PART, BedPart.HEAD));
-        addNpcInfoPacket = new ClientboundPlayerInfoUpdatePacket(EnumSet.of(ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER, ClientboundPlayerInfoUpdatePacket.Action.INITIALIZE_CHAT, ClientboundPlayerInfoUpdatePacket.Action.UPDATE_GAME_MODE, ClientboundPlayerInfoUpdatePacket.Action.UPDATE_LATENCY, ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME), Collections.singletonList(playerNpc));
+        var npcEntry = new ClientboundPlayerInfoUpdatePacket.Entry(playerNpc.getUUID(), playerNpc.getGameProfile(),
+                false, 0, playerNpc.gameMode(), null, true, 0, null);
+        addNpcInfoPacket = new ClientboundPlayerInfoUpdatePacket(EnumSet.of(ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER, ClientboundPlayerInfoUpdatePacket.Action.INITIALIZE_CHAT, ClientboundPlayerInfoUpdatePacket.Action.UPDATE_GAME_MODE, ClientboundPlayerInfoUpdatePacket.Action.UPDATE_LATENCY, ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME), npcEntry);
         removeNpcInfoPacket = new ClientboundPlayerInfoRemovePacket(Collections.singletonList(playerNpc.getUUID()));
         removeNpcPacket = new ClientboundRemoveEntitiesPacket(playerNpc.getId());
         createNpcPacket = new ClientboundAddEntityPacket(playerNpc.getId(), playerNpc.getUUID(), playerNpc.getX(), playerNpc.getY(), playerNpc.getZ(), playerNpc.getXRot(), playerNpc.getYRot(), playerNpc.getType(), 0, playerNpc.getDeltaMovement(), playerNpc.getYHeadRot());
@@ -438,14 +437,12 @@ public class Pose implements dev.geco.gsit.model.Pose {
         return (yaw >= 135f || yaw < -135f) ? Direction.NORTH : (yaw >= -135f && yaw < -45f) ? Direction.EAST : (yaw >= -45f && yaw < 45f) ? Direction.SOUTH : yaw >= 45f ? Direction.WEST : Direction.NORTH;
     }
 
-    private ServerPlayer createNPC() {
-        MinecraftServer minecraftServer = ((CraftServer) Bukkit.getServer()).getServer();
+    private net.minecraft.world.entity.player.Player createNPC() {
         ServerLevel serverLevel = ((CraftWorld) seat.getLocation().getWorld()).getHandle();
         GameProfile gameProfile = new GameProfile(UUID.randomUUID(), seatPlayer.getName(), serverPlayer.getGameProfile().properties());
-        ClientInformation clientInformation = serverPlayer.clientInformation();
-        ServerPlayer npc = new ServerPlayer(minecraftServer, serverLevel, gameProfile, clientInformation);
-        npc.connection = serverPlayer.connection;
-        return npc;
+        // 仅作为发包用的外观载体，不加入世界、不创建统计/进度，也不共享真人连接。
+        // ServerPlayer 构造器会为未归属区域的随机 UUID 加载进度，在 Shiroha 93 上越区失败。
+        return new PoseAvatar(serverLevel, gameProfile);
     }
 
     private void sendPacket(Player player, Packet<?> packet) { sendPacket(((CraftPlayer) player).getHandle(), packet); }
